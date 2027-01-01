@@ -2,7 +2,7 @@
 # voice-note-expense-tracker
 Keeping track of spending is easier when you can just say it. Send this Telegram bot a voice note or a message like "spent 40 cedis on waakye" and it logs the amount, works out a category and keeps a running total in Ghana cedis.
 
-Status: early days. The text parser has been tried on a few typed sentences, but the bot hasn't yet been tested with real Telegram messages or audio.
+Status: early days. Typed messages work in Telegram: voice notes doesn't work yet.
 
 # What it does
 
