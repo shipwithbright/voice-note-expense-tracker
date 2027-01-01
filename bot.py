@@ -11,6 +11,21 @@ model = WhisperModel("base.en", device="cpu", compute_type="int8")
 db = sqlite3.connect("expenses.db")
 db.execute("""CREATE TABLE IF NOT EXISTS expenses
     (id INTEGER PRIMARY KEY, user INTEGER, day TEXT, amount REAL, item TEXT, category TEXT)""")
+db.execute("CREATE TABLE IF NOT EXISTS users (user INTEGER PRIMARY KEY, name TEXT)")
+
+
+def get_name(user_id):
+    row = db.execute("SELECT name FROM users WHERE user=?", (user_id,)).fetchone()
+    return row[0] if row else None
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    name = get_name(update.effective_user.id)
+    if name:
+        await update.message.reply_text(f"Welcome back, {name}! 👋")
+    else:
+        context.user_data["asking_name"] = True
+        await update.message.reply_text("Hi! 👋 I'm your expense tracker. What's your name?")
 
 
 async def save(update: Update, text: str):
@@ -23,9 +38,11 @@ async def save(update: Update, text: str):
         for amount, item, category in rows:
             db.execute("INSERT INTO expenses (user, day, amount, item, category) VALUES (?,?,?,?,?)",
                        (update.effective_user.id, date.today().isoformat(), amount, item, category))
+    name = get_name(update.effective_user.id)
+    saved = f"Saved, {name}:" if name else "Saved:"
     lines = [f"GHS {a:.2f} - {i} ({c})" for a, i, c in rows]
     await update.message.reply_text(
-        f'I heard: "{text}"\nSaved:\n' + "\n".join(lines) + "\nWrong? Send /undo")
+        f'I heard: "{text}"\n{saved}\n' + "\n".join(lines) + "\nWrong? Send /undo")
 
 
 async def voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -40,7 +57,18 @@ async def voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def typed(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await save(update, update.message.text)
+    text = update.message.text.strip()
+    # A reply with no numbers, right after /start, is the person's name
+    if context.user_data.get("asking_name") and not any(ch.isdigit() for ch in text):
+        name = text[:40]
+        with db:
+            db.execute("INSERT OR REPLACE INTO users (user, name) VALUES (?,?)",
+                       (update.effective_user.id, name))
+        context.user_data["asking_name"] = False
+        await update.message.reply_text(
+            f'Nice to meet you, {name}! Try: "spent 40 cedis on waakye"')
+        return
+    await save(update, text)
 
 
 async def report(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -64,6 +92,7 @@ async def undo(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 app = Application.builder().token(os.environ["BOT_TOKEN"]).build()
+app.add_handler(CommandHandler("start", start))
 app.add_handler(CommandHandler(["today", "month"], report))
 app.add_handler(CommandHandler("undo", undo))
 app.add_handler(MessageHandler(filters.VOICE, voice))
