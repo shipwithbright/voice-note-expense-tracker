@@ -1,4 +1,5 @@
 import os, sqlite3, tempfile
+from html import escape
 from datetime import date
 
 from faster_whisper import WhisperModel
@@ -12,6 +13,10 @@ db = sqlite3.connect("expenses.db")
 db.execute("""CREATE TABLE IF NOT EXISTS expenses
     (id INTEGER PRIMARY KEY, user INTEGER, day TEXT, amount REAL, item TEXT, category TEXT)""")
 db.execute("CREATE TABLE IF NOT EXISTS users (user INTEGER PRIMARY KEY, name TEXT)")
+
+
+ICONS = {"Food": "🍲", "Transport": "🚕", "Airtime & Data": "📱",
+         "Bills": "💡", "Health": "💊", "Other": "🛒"}
 
 
 def get_name(user_id):
@@ -52,21 +57,23 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Hi! 👋 I'm your expense tracker. What's your name?")
 
 
-async def save(update: Update, text: str):
+async def save(update: Update, text: str, spoken=False):
+    heard = f'🎙 I heard: "{escape(text)}"\n\n' if spoken else ""
     rows = parse(text)
     if not rows:
-        await update.message.reply_text(
-            f'I heard: "{text}"\nNo amount found. Try "spent 40 cedis on waakye".')
+        await update.message.reply_html(
+            heard + '🤔 I found no amount.\nTry "spent 40 cedis on waakye".')
         return
     with db:
         for amount, item, category in rows:
             db.execute("INSERT INTO expenses (user, day, amount, item, category) VALUES (?,?,?,?,?)",
                        (update.effective_user.id, date.today().isoformat(), amount, item, category))
     name = get_name(update.effective_user.id)
-    saved = f"Saved, {name}:" if name else "Saved:"
-    lines = [f"GHS {a:.2f} - {i} ({c})" for a, i, c in rows]
-    await update.message.reply_text(
-        f'I heard: "{text}"\n{saved}\n' + "\n".join(lines) + "\nWrong? Send /undo")
+    saved = f"Saved, {escape(name)}!" if name else "Saved!"
+    lines = [f"{ICONS[c]} {escape(i.capitalize())}: <b>GHS {a:,.2f}</b> ({escape(c)})"
+             for a, i, c in rows]
+    await update.message.reply_html(
+        f"{heard}✅ <b>{saved}</b>\n" + "\n".join(lines) + "\n\nWrong? Send /undo")
 
 
 async def voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -77,7 +84,7 @@ async def voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
         segments, _ = model.transcribe(path, language="en",
                                        initial_prompt="Spent 40 cedis on waakye. Trotro fare 5 cedis.")
         text = " ".join(s.text.strip() for s in segments)
-    await save(update, text)
+    await save(update, text, spoken=True)
 
 
 async def typed(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -101,9 +108,13 @@ async def report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     rows = db.execute("""SELECT category, SUM(amount) FROM expenses WHERE user=? AND day>=?
                          GROUP BY category ORDER BY 2 DESC""",
                       (update.effective_user.id, since)).fetchall()
-    body = "\n".join(f"{c}: GHS {t:.2f}" for c, t in rows)
+    title = "Today" if command == "today" else date.today().strftime("%B %Y")
+    if not rows:
+        await update.message.reply_html(f"📊 <b>{title}</b>\nNothing logged yet.")
+        return
+    body = "\n".join(f"{ICONS[c]} {escape(c)}: GHS {t:,.2f}" for c, t in rows)
     total = sum(t for _, t in rows)
-    await update.message.reply_text(f"{body}\nTotal: GHS {total:.2f}" if rows else "Nothing logged yet.")
+    await update.message.reply_html(f"📊 <b>{title}</b>\n\n{body}\n\n<b>Total: GHS {total:,.2f}</b>")
 
 
 async def undo(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -112,7 +123,7 @@ async def undo(update: Update, context: ContextTypes.DEFAULT_TYPE):
                          (update.effective_user.id,)).fetchone()
         if row:
             db.execute("DELETE FROM expenses WHERE id=?", (row[0],))
-    await update.message.reply_text(f"Removed GHS {row[1]:.2f} - {row[2]}" if row else "Nothing to undo.")
+    await update.message.reply_text(f"🗑 Removed: {row[2]}, GHS {row[1]:,.2f}" if row else "Nothing to undo.")
 
 
 app = Application.builder().token(os.environ["BOT_TOKEN"]).post_init(set_menu).build()
