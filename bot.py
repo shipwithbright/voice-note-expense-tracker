@@ -2,7 +2,7 @@ import os, sqlite3, tempfile
 from datetime import date
 
 from faster_whisper import WhisperModel
-from telegram import Update
+from telegram import BotCommand, Update
 from telegram.ext import Application, CommandHandler, MessageHandler, ContextTypes, filters
 
 from parser import parse
@@ -17,6 +17,30 @@ db.execute("CREATE TABLE IF NOT EXISTS users (user INTEGER PRIMARY KEY, name TEX
 def get_name(user_id):
     row = db.execute("SELECT name FROM users WHERE user=?", (user_id,)).fetchone()
     return row[0] if row else None
+
+
+HELP = """How to log an expense, just type it:
+spent 40 cedis on waakye
+trotro fare 5 cedis
+
+Commands:
+/today - today's spending
+/month - this month's spending
+/undo - remove your last expense
+/help - show this message"""
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(HELP)
+
+
+async def set_menu(app: Application):
+    await app.bot.set_my_commands([
+        BotCommand("today", "Today's spending"),
+        BotCommand("month", "This month's spending"),
+        BotCommand("undo", "Remove your last expense"),
+        BotCommand("help", "How to use the bot"),
+    ])
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -66,7 +90,7 @@ async def typed(update: Update, context: ContextTypes.DEFAULT_TYPE):
                        (update.effective_user.id, name))
         context.user_data["asking_name"] = False
         await update.message.reply_text(
-            f'Nice to meet you, {name}! Try: "spent 40 cedis on waakye"')
+            f"Nice to meet you, {name}! Send /help to see what I can do.")
         return
     await save(update, text)
 
@@ -91,8 +115,9 @@ async def undo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(f"Removed GHS {row[1]:.2f} - {row[2]}" if row else "Nothing to undo.")
 
 
-app = Application.builder().token(os.environ["BOT_TOKEN"]).build()
+app = Application.builder().token(os.environ["BOT_TOKEN"]).post_init(set_menu).build()
 app.add_handler(CommandHandler("start", start))
+app.add_handler(CommandHandler("help", help_command))
 app.add_handler(CommandHandler(["today", "month"], report))
 app.add_handler(CommandHandler("undo", undo))
 app.add_handler(MessageHandler(filters.VOICE, voice))
