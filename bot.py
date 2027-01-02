@@ -3,13 +3,14 @@ from html import escape
 from datetime import date
 
 from faster_whisper import WhisperModel
-from telegram import BotCommand, Update
-from telegram.ext import Application, CommandHandler, MessageHandler, ContextTypes, filters
+from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, MessageHandler, ContextTypes, filters
 
 from parser import parse
 
 model = WhisperModel("base.en", device="cpu", compute_type="int8")
 db = sqlite3.connect("expenses.db")
+db.execute("PRAGMA secure_delete = ON")  # overwrite deleted entries on disk
 db.execute("""CREATE TABLE IF NOT EXISTS expenses
     (id INTEGER PRIMARY KEY, user INTEGER, day TEXT, amount REAL, item TEXT, category TEXT)""")
 db.execute("CREATE TABLE IF NOT EXISTS users (user INTEGER PRIMARY KEY, name TEXT)")
@@ -32,6 +33,7 @@ Commands:
 /today - today's spending
 /month - this month's spending
 /undo - remove your last expense
+/delete - erase all your expenses
 /help - show this message"""
 
 
@@ -44,6 +46,7 @@ async def set_menu(app: Application):
         BotCommand("today", "Today's spending"),
         BotCommand("month", "This month's spending"),
         BotCommand("undo", "Remove your last expense"),
+        BotCommand("delete", "Erase all your expenses"),
         BotCommand("help", "How to use the bot"),
     ])
 
@@ -126,11 +129,39 @@ async def undo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(f"🗑 Removed: {row[2]}, GHS {row[1]:,.2f}" if row else "Nothing to undo.")
 
 
+async def delete(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data["confirm_delete"] = True
+    buttons = InlineKeyboardMarkup([[
+        InlineKeyboardButton("Yes, delete all", callback_data="delete_yes"),
+        InlineKeyboardButton("Cancel", callback_data="delete_no"),
+    ]])
+    await update.message.reply_text(
+        "⚠️ Delete ALL your expenses? This cannot be undone.", reply_markup=buttons)
+
+
+async def delete_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    # A button only works once, right after /delete
+    pending = context.user_data.pop("confirm_delete", False)
+    if query.data == "delete_no":
+        text = "Cancelled. Nothing was deleted."
+    elif not pending:
+        text = "That button has expired. Send /delete again."
+    else:
+        with db:
+            count = db.execute("DELETE FROM expenses WHERE user=?", (query.from_user.id,)).rowcount
+        text = f"🗑 All your expenses are deleted ({count} removed)."
+    await query.edit_message_text(text)
+
+
 app = Application.builder().token(os.environ["BOT_TOKEN"]).post_init(set_menu).build()
 app.add_handler(CommandHandler("start", start))
 app.add_handler(CommandHandler("help", help_command))
 app.add_handler(CommandHandler(["today", "month"], report))
 app.add_handler(CommandHandler("undo", undo))
+app.add_handler(CommandHandler("delete", delete))
+app.add_handler(CallbackQueryHandler(delete_answer, pattern="^delete_"))
 app.add_handler(MessageHandler(filters.VOICE, voice))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, typed))
 app.run_polling()
