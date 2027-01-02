@@ -28,12 +28,13 @@ def get_name(user_id):
 HELP = """How to log an expense, just type it:
 spent 40 cedis on waakye
 trotro fare 5 cedis
-
+i spent 10 cedis on breakfast.
 Commands:
 /today - today's spending
 /month - this month's spending
 /undo - remove your last expense
 /delete - erase all your expenses
+/setname - change your name
 /help - show this message"""
 
 
