@@ -25,16 +25,15 @@ def get_name(user_id):
     return row[0] if row else None
 
 
-HELP = """How to log an expense, just type it:
+HELP = """How to log an expense, just type or say it! :
 spent 40 cedis on waakye
 trotro fare 5 cedis
-i spent 10 cedis on breakfast.
+
 Commands:
 /today - today's spending
 /month - this month's spending
 /undo - remove your last expense
 /delete - erase all your expenses
-/setname - change your name
 /help - show this message"""
 
 
